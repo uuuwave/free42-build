@@ -32,6 +32,9 @@ jobs:
           sudo xcode-select -s /Applications/Xcode_16.4.app
           xcodebuild -version
           cd free42/iphone
+          # Generated file: Xcode looks for it before the project's own script makes it
+          make -C simpleserver icons.c
+          test -s simpleserver/icons.c
           xcodebuild -project Free42.xcodeproj -target Free42 \
             -configuration Release -sdk iphoneos \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
@@ -40,7 +43,15 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
             SYMROOT="$RUNNER_TEMP/build" \
-            build
+            build 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Show the errors if the build failed
+        if: failure()
+        run: |
+          echo "===== ERRORS ====="
+          grep -nE "error:|Undefined symbols|ld: |make: \*\*\*|\.rej" "$RUNNER_TEMP/build.log" | head -60 || true
+          echo "===== LAST 60 LINES ====="
+          tail -60 "$RUNNER_TEMP/build.log" || true
 
       - name: Check it targets iOS 12 on a 64-bit iPhone
         run: |
