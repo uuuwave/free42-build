@@ -1,0 +1,73 @@
+# Builds Free42 3.3.12 (GPLv2, by Thomas Okken) as an IPA for iOS 12, arm64.
+# Put this file in a GitHub repository as .github/workflows/build-free42.yml
+name: Build Free42 IPA
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Download the source and check it is unmodified
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o src.tar.gz \
+            https://codeberg.org/thomasokken/free42/archive/v3.3.12.tar.gz
+          tar -xzf src.tar.gz
+          cd free42
+          GOT=$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1)
+          WANT=7c2275800710d1e7f56249e855a4bae5877d1fd46fe8f6f40855096e3e4e22bb
+          echo "source fingerprint: $GOT"
+          test "$GOT" = "$WANT" || { echo "::error::Source differs from the expected 3.3.12"; exit 1; }
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s /Applications/Xcode_16.4.app
+          xcodebuild -version
+          cd free42/iphone
+          xcodebuild -project Free42.xcodeproj -target Free42 \
+            -configuration Release -sdk iphoneos \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            IPHONEOS_DEPLOYMENT_TARGET=12.0 \
+            ENABLE_USER_SCRIPT_SANDBOXING=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            SYMROOT="$RUNNER_TEMP/build" \
+            build
+
+      - name: Check it targets iOS 12 on a 64-bit iPhone
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/build/Release-iphoneos/Free42.app"
+          MIN=$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP/Info.plist")
+          ARCH=$(lipo -archs "$APP/Free42")
+          echo "minimum iOS: $MIN   architecture: $ARCH"
+          xcrun vtool -show-build "$APP/Free42"
+          test "$MIN" = "12.0"
+          test "$ARCH" = "arm64"
+
+      - name: Ad-hoc sign and package
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/build/Release-iphoneos/Free42.app"
+          codesign --force --sign - --timestamp=none "$APP"
+          codesign --verify --verbose "$APP"
+          mkdir -p Payload
+          ditto "$APP" Payload/Free42.app
+          zip -qry Free42-3.3.12-iOS12.ipa Payload
+          unzip -tq Free42-3.3.12-iOS12.ipa
+          shasum -a 256 Free42-3.3.12-iOS12.ipa
+
+      - name: Save the IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Free42-IPA
+          path: Free42-3.3.12-iOS12.ipa
+          if-no-files-found: error
